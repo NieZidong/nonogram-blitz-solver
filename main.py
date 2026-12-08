@@ -1,12 +1,9 @@
-import posix as p
+from posix import _exit, listdir, open, read, write
 
 
 def main():
-    env = p.environ.get
-    in_dir = env(b"MAKEFUN_INPUT_DIR") or b"/input"
-    out_dir = env(b"MAKEFUN_OUTPUT_DIR") or b"/output"
-    fn = p.listdir(in_dir)[0]
-    ls = p.read(p.open(in_dir + b"/" + fn, 0), 4096).splitlines()
+    fn = listdir(b"/input")[0]
+    ls = read(open(b"/input/" + fn, 0), 2048).splitlines()
     n = int(ls[0])
     ls += [b""] * (2 * n)
     # Each lane uses (size + 2) bits (size <= n), so n * (n + 2) separates both planes.
@@ -81,9 +78,10 @@ def main():
             break
         a, b = b, a
         side ^= 1
-    out = ("\n".join([f"{r:0{n}b}"[::-1] for r in rows]).replace("0", ".").replace("1", "#") + "\n").encode()
-    p.write(p.open(out_dir + b"/" + fn.removesuffix(b".in") + b".out", p.O_WRONLY | p.O_CREAT | p.O_TRUNC, 0o644), out)
-    p._exit(0)
+    out = "".join([f"{r:0{n}b}"[::-1] + "\n" for r in rows]).replace("0", ".").replace("1", "#").encode()
+    # 577 = O_WRONLY | O_CREAT | O_TRUNC on Linux.
+    write(open(b"/output/" + fn[:-3] + b".out", 577, 0o644), out)
+    _exit(0)
 
 
 main()
