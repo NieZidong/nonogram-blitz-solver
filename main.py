@@ -1,90 +1,89 @@
 import os
 
 
-def solve_puzzle(n, row_clues, col_clues):
-    sides = []
-    for cls in (row_clues, col_clues):
-        off = m1 = m0s = m0a = ist = ast = lm = hb = 0
-        gb, lm1, lm0s, lm0a, gbl = [0] * n, [0] * n, [0] * n, [0] * n, [0]
-        for i, cl in enumerate(cls):
-            ib = 1 << off
-            ist |= ib
-            st, l1, la, ls = off, 0, 0, ib
-            for l in cl:
-                if st > off:
-                    la |= 1 << st
-                    st += 1
-                    ls |= 1 << st
-                l1 |= ((1 << l) - 1) << st
-                st += l
-            ls |= 1 << st
-            ast |= 1 << st
-            w = st - off + 1
-            lm |= ((1 << w) - 1) << off
-            g = 1 << (off + w)
-            hb |= g
-            gb[i] = g
-            gbl.extend([i] * (w + 1))
-            lm1[i], lm0s[i], lm0a[i] = l1, ls, la
-            m1 |= l1
-            m0s |= ls
-            m0a |= la
-            off += w + 1
-        sides.append((ist, ast, lm, [m1] * n, [m0s] * n, [m0a] * n, [m1 | m0a] * n, [hb] * n, gb, gbl, lm1, lm0s, lm0a))
+def machine(clues):
+    starts = ends = black = 0
+    guards = []
+    owners = [0]
+    # Low plane: advance edges and unknown-cell sentinels. High plane: white self-loops.
+    plane = len(clues) * (len(clues) + 3)
+    set_filled = []
+    set_empty = []
+    template = 0
+    for i, runs in enumerate(clues):
+        # In a lane, 1 advances over a filled cell and 0 separates runs.
+        pattern = 0
+        for length in reversed(runs):
+            pattern = (pattern << (length + 1)) | ((1 << length) - 1)
+        size = pattern.bit_length()
+        start = 1 << (len(owners) - 1)
+        end = start << size
+        bits = pattern * start
+        starts |= start
+        ends |= end
+        black |= bits
+        owners.extend([i] * (size + 2))
+        # A filled cell removes white edges; an empty cell removes black edges.
+        marks = end << 1
+        guards.append(marks)
+        loop = (bits & ~(bits << 1)) | end
+        fill = (loop << plane) | ((end - start) ^ bits) | marks
+        set_filled.append(fill)
+        set_empty.append(bits | marks)
+        template |= fill | bits
+    cells = [template] * len(clues)
+    return starts, ends, black, cells, plane, guards, owners, set_filled, set_empty
 
+
+def solve_puzzle(n, row_clues, col_clues):
+    sides = machine(row_clues), machine(col_clues)
     rows = [0] * n
-    s = 0
+    side = 0
     while True:
-        ist, ast, lm, a1, a0s, a0a, adv, unkg, gb, gbl, _, _, _ = sides[s]
-        _, _, _, oa1, oa0s, oa0a, oadv, ounkg, ogb, _, olm1, olm0s, olm0a = sides[1 - s]
-        st = ist
-        fwd = []
-        fa = fwd.append
-        for ad, s0 in zip(adv, a0s):
-            fa(st)
-            st = ((st & ad) << 1) | (st & s0)
-        b = ast
-        still = 0
+        state, end, black, cells, plane, guards, owner, _, _ = sides[side]
+        _, _, _, cross, _, _, _, set_filled, set_empty = sides[1 - side]
+        sentinel = end << 1
+        prefix = []
+        for cell in cells:
+            move = state & cell
+            loop = state & (cell >> plane)
+            prefix.append((move, loop))
+            state = (move << 1) | loop
+        pending = 0
+        suffix = end
         for x in range(n - 1, -1, -1):
-            fx = fwd[x]
-            fb = fx & (b >> 1)
-            t1 = fb & a1[x]
-            t0 = (fx & b & a0s[x]) | (fb & a0a[x])
-            b = t1 | t0
-            u = unkg[x]
-            if u:
-                no = u ^ (u & (t0 + lm))
-                nz = u ^ (u & (t1 + lm))
-                diff = no | nz
-                if diff:
-                    u ^= diff
-                    unkg[x] = u
-                    ogx = ogb[x]
-                    if no:
-                        os_x, oa_x, xb = olm0s[x], olm0a[x], 1 << x
-                        while no:
-                            i = gbl[no.bit_length()]
-                            no ^= gb[i]
-                            if s:
-                                rows[x] |= 1 << i
-                            else:
-                                rows[i] |= xb
-                            ounkg[i] ^= ogx
-                            oa0s[i] ^= os_x
-                            oa0a[i] ^= oa_x
-                            oadv[i] ^= oa_x
-                    if nz:
-                        om1_x = olm1[x]
-                        while nz:
-                            i = gbl[nz.bit_length()]
-                            nz ^= gb[i]
-                            ounkg[i] ^= ogx
-                            oa1[i] ^= om1_x
-                            oadv[i] ^= om1_x
-                still |= u
-        if not still:
+            move, loop = prefix[x]
+            move &= suffix >> 1
+            loop &= suffix
+            suffix = move | loop
+            free = sentinel & cells[x]
+            if free:
+                # With no support the subtraction leaves the lane's sentinel set.
+                black_support = move & black
+                white_support = (move ^ black_support) | loop
+                filled = free & (sentinel - white_support)
+                empty = free & (sentinel - black_support)
+                change = filled | empty
+                if change:
+                    free ^= change
+                    cells[x] ^= change
+                    add_black, add_white = set_filled[x], set_empty[x]
+                    while filled:
+                        y = owner[filled.bit_length()]
+                        filled ^= guards[y]
+                        if side:
+                            rows[x] |= 1 << y
+                        else:
+                            rows[y] |= 1 << x
+                        cross[y] ^= add_black
+                    while empty:
+                        y = owner[empty.bit_length()]
+                        empty ^= guards[y]
+                        cross[y] ^= add_white
+                pending = pending or free
+        if not pending:
             return rows
-        s ^= 1
+        side ^= 1
 
 
 def main():
